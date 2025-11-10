@@ -28,9 +28,70 @@ export const openPDFViewer = (pdf) => {
     return false;
   }
 
-  // Method 1: Create blob URL and open directly (optimized for mobile)
+  // Method 1: Mobile-first approach - Skip iframe for mobile browsers
+  const isMobile = isMobileDevice();
+  
+  if (isMobile) {
+    console.log('Mobile device detected - using mobile-optimized approach...');
+    
+    try {
+      // Convert base64 to blob for mobile
+      const base64Data = pdf.pdfData.split(',')[1];
+      const byteCharacters = atob(base64Data);
+      const byteNumbers = new Array(byteCharacters.length);
+      
+      for (let i = 0; i < byteCharacters.length; i++) {
+        byteNumbers[i] = byteCharacters.charCodeAt(i);
+      }
+      
+      const byteArray = new Uint8Array(byteNumbers);
+      const blob = new Blob([byteArray], { type: 'application/pdf' });
+      const blobUrl = URL.createObjectURL(blob);
+      
+      console.log('Mobile blob URL created:', blobUrl);
+      
+      // Show mobile options immediately
+      const mobileChoice = confirm(
+        `📱 Mobile PDF Options for "${pdf.title}":\n\n` +
+        `✅ OK = Try to open in browser\n` +
+        `📥 Cancel = Download PDF file\n\n` +
+        `Note: Mobile browsers may not display PDFs properly`
+      );
+      
+      if (mobileChoice) {
+        // Try to open in mobile browser
+        const mobileWindow = window.open(blobUrl, '_blank');
+        if (mobileWindow) {
+          console.log('PDF opened in mobile browser');
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
+          return true;
+        } else {
+          // Popup blocked, try current tab
+          window.location.href = blobUrl;
+          return true;
+        }
+      } else {
+        // Download the PDF
+        const link = document.createElement('a');
+        link.href = blobUrl;
+        link.download = `${pdf.title}.pdf`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+        
+        alert(`📥 PDF "${pdf.title}" downloaded!\n\nCheck Downloads folder and open with PDF reader app.`);
+        return true;
+      }
+    } catch (mobileError) {
+      console.log('Mobile method failed:', mobileError);
+    }
+  }
+  
+  // Method 2: Desktop blob method with iframe viewer
   try {
-    console.log('Trying blob method...');
+    console.log('Trying desktop blob method...');
     
     // Convert base64 to blob
     const base64Data = pdf.pdfData.split(',')[1];
@@ -45,16 +106,10 @@ export const openPDFViewer = (pdf) => {
     const blob = new Blob([byteArray], { type: 'application/pdf' });
     const blobUrl = URL.createObjectURL(blob);
     
-    console.log('Blob URL created:', blobUrl);
+    console.log('Desktop blob URL created:', blobUrl);
     
-    // Mobile-optimized window opening
-    const isMobile = isMobileDevice();
-    const windowFeatures = isMobile ? 
-      'width=' + window.screen.width + ',height=' + window.screen.height + ',scrollbars=yes,resizable=yes,fullscreen=yes' :
-      'width=1200,height=800,scrollbars=yes,resizable=yes';
-    
-    // Create custom PDF viewer window
-    const pdfWindow = window.open('', '_blank', windowFeatures);
+    // Create custom PDF viewer window for desktop
+    const pdfWindow = window.open('', '_blank', 'width=1200,height=800,scrollbars=yes,resizable=yes');
     
     pdfWindow.document.write(`
       <!DOCTYPE html>
@@ -188,23 +243,73 @@ export const openPDFViewer = (pdf) => {
               class="pdf-frame" 
               src="${blobUrl}" 
               id="pdfFrame"
-              onload="document.getElementById('loading').style.display='none';"
+              onload="handlePDFLoad()"
               onerror="showError()"
             ></iframe>
           </div>
           
           <script>
+            let pdfLoadTimeout;
+            let isMobileBrowser = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+            
+            function handlePDFLoad() {
+              clearTimeout(pdfLoadTimeout);
+              document.getElementById('loading').style.display = 'none';
+              console.log('PDF loaded successfully');
+            }
+            
             function showError() {
+              clearTimeout(pdfLoadTimeout);
               document.getElementById('loading').innerHTML = \`
                 <div class="error-msg">
-                  <h4>❌ Could not load PDF</h4>
-                  <p>Please enable PDF viewer in your browser</p>
-                  <button onclick="window.open('${blobUrl}', '_self')" style="margin-top: 1rem; padding: 0.5rem 1rem; background: #1e40af; color: white; border: none; border-radius: 4px; cursor: pointer;">
-                    Open Direct PDF
-                  </button>
+                  <h4>❌ PDF Display Issue</h4>
+                  <p>\${isMobileBrowser ? 'Mobile browser cannot display this PDF' : 'Please enable PDF viewer in your browser'}</p>
+                  <div style="margin-top: 1rem;">
+                    <button onclick="tryDirectPDF()" style="padding: 0.75rem 1.5rem; background: #1e40af; color: white; border: none; border-radius: 6px; cursor: pointer; margin: 0.25rem; width: 100%;">
+                      \${isMobileBrowser ? 'Download PDF' : 'Open Direct PDF'}
+                    </button>
+                    \${isMobileBrowser ? '<button onclick="tryGoogleViewer()" style="padding: 0.75rem 1.5rem; background: #059669; color: white; border: none; border-radius: 6px; cursor: pointer; margin: 0.25rem; width: 100%;">Try Google Viewer</button>' : ''}
+                  </div>
                 </div>
               \`;
             }
+            
+            function tryDirectPDF() {
+              if (isMobileBrowser) {
+                // For mobile, create download link
+                const link = document.createElement('a');
+                link.href = '${blobUrl}';
+                link.download = '${pdf.title}.pdf';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                
+                document.getElementById('loading').innerHTML = \`
+                  <div class="error-msg">
+                    <h4>📥 PDF Downloaded</h4>
+                    <p>Check your Downloads folder and open with PDF reader app</p>
+                    <button onclick="window.close()" style="padding: 0.75rem 1.5rem; background: #6b7280; color: white; border: none; border-radius: 6px; cursor: pointer; margin-top: 1rem; width: 100%;">
+                      Close Window
+                    </button>
+                  </div>
+                \`;
+              } else {
+                window.open('${blobUrl}', '_self');
+              }
+            }
+            
+            function tryGoogleViewer() {
+              const googleUrl = 'https://docs.google.com/viewer?url=' + encodeURIComponent('${blobUrl}');
+              window.location.href = googleUrl;
+            }
+            
+            // Set timeout to show error if PDF doesn't load within 5 seconds
+            pdfLoadTimeout = setTimeout(() => {
+              if (document.getElementById('loading').style.display !== 'none') {
+                console.log('PDF load timeout - showing error');
+                showError();
+              }
+            }, 5000);
             
             // Security measures to prevent downloads
             window.addEventListener('beforeunload', function() {
@@ -275,7 +380,7 @@ export const openPDFViewer = (pdf) => {
     console.log('Blob method failed:', error);
   }
 
-  // Method 2: Mobile-specific fallback - Enhanced mobile PDF handling
+  // Method 3: Enhanced mobile PDF handling (fallback)
   try {
     console.log('Trying mobile-optimized PDF methods...');
     
@@ -357,7 +462,7 @@ export const openPDFViewer = (pdf) => {
     console.log('Mobile PDF methods failed:', error);
   }
 
-  // Method 3: Embed tag with better error handling
+  // Method 4: Embed tag with better error handling
   try {
     console.log('Trying embed tag method...');
     
@@ -428,7 +533,7 @@ export const openPDFViewer = (pdf) => {
     console.log('Embed method failed:', error);
   }
 
-  // Method 4: Final mobile fallback - Create downloadable link
+  // Method 5: Final mobile fallback - Create downloadable link
   if (isMobileDevice()) {
     try {
       console.log('Trying final mobile fallback - downloadable link...');
